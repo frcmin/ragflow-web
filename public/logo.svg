@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
+  <defs>
+    <path id="front" d="M10 8 C8 15 13 18 20 20 S32 25 30 32"/>
+    <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="40">
+      <rect width="40" height="40" fill="white"/>
+      <use href="#front" stroke="black" stroke-width="9.5"/>
+    </mask>
+  </defs>
+  <g transform="rotate(16 20 20)" stroke-linecap="round">
+    <path d="M27 6 C30 12 26 17 20 20 S10 28 13 34" stroke="#19B4C6" stroke-width="6" mask="url(#gap)"/>
+    <use href="#front" stroke="#215EC8" stroke-width="6"/>
+  </g>
+</svg>

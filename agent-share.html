@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <link rel="icon" href="./logo.svg" />
+  <title>对话 · XGFlow</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f7f8fa;
+      --panel: #fff;
+      --text: #1c1f26;
+      --muted: #8b919c;
+      --line: #e7e9ee;
+      --user: #1476ff;
+      --shadow: 0 8px 28px rgba(28, 31, 38, .06);
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; background: var(--bg); }
+    body {
+      font-family: "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      overflow: hidden;
+    }
+    .app {
+      position: fixed; inset: 0;
+      display: flex; flex-direction: column; height: 100%;
+    }
+    header {
+      display: flex; align-items: center; gap: 12px;
+      height: 60px; padding: 0 16px; background: var(--panel);
+      border-bottom: 1px solid var(--line); flex: none;
+    }
+    .mark, .avatar {
+      display: grid; place-items: center; flex: none;
+      background: #1e4d40; color: #fff;
+    }
+    .mark { width: 36px; height: 36px; border-radius: 12px; }
+    .mark { object-fit: contain; background: transparent; }
+    header h1 { margin: 0; font-size: 16px; font-weight: 650; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    button.clear {
+      height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px;
+      background: #fff; color: #667085; font: inherit; font-size: 13px; cursor: pointer; flex: none;
+    }
+    main { flex: 1; overflow: auto; }
+    .thread { max-width: 760px; margin: 0 auto; padding: 28px 16px 8px; }
+    .msg { display: flex; gap: 10px; margin: 0 0 22px; align-items: flex-start; }
+    .msg.user { justify-content: flex-end; }
+    .avatar { width: 28px; height: 28px; border-radius: 9px; margin-top: 2px; }
+    .avatar svg { width: 16px; height: 16px; }
+    .bubble { max-width: min(78%, 560px); line-height: 1.75; font-size: 15px; white-space: pre-wrap; word-break: break-word; }
+    .bubble img { display: block; width: 100%; height: auto; margin: 8px 0; border-radius: 12px; background: #eef0f3; }
+    .msg.assistant .bubble { padding-top: 2px; }
+    .msg.user .bubble {
+      background: var(--user); color: #fff;
+      border-radius: 18px 18px 6px 18px;
+      padding: 10px 14px;
+    }
+    .dots { display: inline-flex; gap: 5px; height: 22px; align-items: center; }
+    .dots i {
+      width: 6px; height: 6px; border-radius: 50%; background: #b0b6c0;
+      animation: blink 1s infinite;
+    }
+    .dots i:nth-child(2) { animation-delay: .15s; }
+    .dots i:nth-child(3) { animation-delay: .3s; }
+    @keyframes blink { 50% { opacity: .25; } }
+    .dock {
+      flex: none; background: linear-gradient(to top, var(--bg) 70%, transparent);
+      padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
+    }
+    form { max-width: 760px; margin: 0 auto; }
+    .composer {
+      display: flex; align-items: flex-end; gap: 8px;
+      background: var(--panel); border: 1px solid var(--line); border-radius: 26px;
+      padding: 8px 8px 8px 16px; box-shadow: var(--shadow);
+    }
+    textarea {
+      flex: 1; border: 0; resize: none; outline: none; max-height: 160px;
+      font: inherit; font-size: 16px; line-height: 1.5; padding: 8px 0;
+      background: transparent; color: inherit;
+    }
+    textarea::placeholder { color: var(--muted); }
+    button.send {
+      width: 36px; height: 36px; border: 0; border-radius: 50%;
+      background: #111827; color: #fff; cursor: pointer; flex: none; font-size: 16px;
+    }
+    button.send:disabled { background: #d0d5dd; cursor: default; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <img class="mark" id="product-icon" src="./logo.svg" alt="XGFlow" />
+      <h1 id="title">对话</h1>
+      <button class="clear" id="clear" type="button">清理</button>
+    </header>
+    <main id="scroller">
+      <div class="thread" id="thread"></div>
+    </main>
+    <div class="dock">
+      <form id="form">
+        <div class="composer">
+          <textarea id="input" rows="1" placeholder="请输入消息..."></textarea>
+          <button class="send" id="send" type="submit" disabled>↑</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <script>
+    // A public share with no identified channel keeps the packaged SaaS logo.
+    const logo = document.getElementById('product-icon');
+    const favicon = document.querySelector('link[rel="icon"]');
+    try {
+      const saved = new URL(localStorage.getItem('xgflow-brand-icon') || '');
+      if (['https:', 'http:'].includes(saved.protocol)) {
+        logo.onerror = () => { logo.onerror = null; logo.src = favicon.href = './logo.svg'; };
+        logo.src = favicon.href = saved.href;
+      }
+    } catch { /* unidentified channel */ }
+    const params = new URLSearchParams(location.search);
+    const sharedId = params.get("shared_id") || "";
+    const auth = params.get("auth") || "";
+    const from = params.get("from") || "agent";
+    const bot = from === "agent" ? "agentbots" : "chatbots";
+    const storeKey = "qw-share:" + sharedId;
+    const thread = document.getElementById("thread");
+    const scroller = document.getElementById("scroller");
+    const input = document.getElementById("input");
+    const sendBtn = document.getElementById("send");
+    const titleEl = document.getElementById("title");
+    const buildingIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 20V9.2L12 4l8 5.2V20h-5.2v-6.2H9.2V20H4zm6.2-8.2h3.6v2.4h-3.6v-2.4z"/></svg>';
+    let sessionId = "";
+    let prologue = "";
+    let messages = [];
+    let sending = false;
+    let abortCtrl = null;
+
+    function scrollDown() { scroller.scrollTop = scroller.scrollHeight; }
+    function visibleAnswer(raw) {
+      return String(raw || "")
+        .replace(/<think>[\s\S]*?<\/think>/g, "")
+        .replace(/<think>[\s\S]*$/, "")
+        .trim();
+    }
+    function readStore() {
+      try { return JSON.parse(localStorage.getItem(storeKey) || "null"); }
+      catch (e) { return null; }
+    }
+    function writeStore() {
+      localStorage.setItem(storeKey, JSON.stringify({
+        sessionId: sessionId,
+        messages: messages
+      }));
+    }
+    function fillBubble(bubble, text) {
+      bubble.textContent = "";
+      const source = String(text || "");
+      const pattern = /!IMG\((https?:\/\/[^\s)]+)\)|!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/gi;
+      let last = 0;
+      let match;
+      while ((match = pattern.exec(source))) {
+        if (match.index > last) bubble.appendChild(document.createTextNode(source.slice(last, match.index)));
+        const img = document.createElement("img");
+        img.src = match[1] || match[3];
+        img.alt = match[2] || "";
+        bubble.appendChild(img);
+        last = match.index + match[0].length;
+      }
+      if (last < source.length) bubble.appendChild(document.createTextNode(source.slice(last)));
+    }
+    function paint() {
+      thread.innerHTML = "";
+      messages.forEach((item) => addRow(item.role, item.text));
+      scrollDown();
+    }
+    function addRow(role, text, waiting) {
+      const row = document.createElement("div");
+      row.className = "msg " + role;
+      if (role === "assistant") {
+        const avatar = document.createElement("div");
+        avatar.className = "avatar";
+        avatar.innerHTML = buildingIcon;
+        row.appendChild(avatar);
+      }
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      if (waiting) bubble.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>';
+      else if (role === "assistant") fillBubble(bubble, text);
+      else bubble.textContent = text;
+      row.appendChild(bubble);
+      thread.appendChild(row);
+      scrollDown();
+      return bubble;
+    }
+    function setBusy(on) {
+      sending = on;
+      sendBtn.disabled = on || !input.value.trim();
+      input.disabled = on;
+    }
+    async function api(path, options) {
+      const headers = Object.assign({
+        Authorization: auth ? "Bearer " + auth : ""
+      }, (options && options.headers) || {});
+      return fetch(path, Object.assign({}, options, { headers }));
+    }
+    async function loadInputs() {
+      if (!sharedId) {
+        messages = [{ role: "assistant", text: "缺少 shared_id" }];
+        paint();
+        return;
+      }
+      const response = await api("/api/v1/" + bot + "/" + sharedId + "/inputs");
+      const body = await response.json();
+      if (!body || body.code !== 0) {
+        messages = [{ role: "assistant", text: (body && body.message) || "无法打开对话" }];
+        paint();
+        return;
+      }
+      titleEl.textContent = body.data.title || "对话";
+      document.title = titleEl.textContent + " · XGFlow";
+      prologue = body.data.prologue || "";
+      const saved = readStore();
+      if (saved && Array.isArray(saved.messages) && saved.messages.length) {
+        sessionId = saved.sessionId || "";
+        messages = saved.messages;
+      } else {
+        sessionId = "";
+        messages = prologue ? [{ role: "assistant", text: prologue }] : [];
+        writeStore();
+      }
+      paint();
+    }
+    function clearChat() {
+      if (abortCtrl) {
+        abortCtrl.abort();
+        abortCtrl = null;
+      }
+      sessionId = "";
+      messages = prologue ? [{ role: "assistant", text: prologue }] : [];
+      writeStore();
+      input.value = "";
+      input.style.height = "auto";
+      setBusy(false);
+      paint();
+    }
+    function nowDate() {
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      const week = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
+      const value = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate())
+        + " " + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds())
+        + " " + week[now.getDay()];
+      return { type: "line", value: value };
+    }
+    async function sendMessage(text) {
+      messages.push({ role: "user", text: text });
+      writeStore();
+      paint();
+      const bubble = addRow("assistant", "", true);
+      abortCtrl = new AbortController();
+      setBusy(true);
+      let raw = "";
+      let failed = "";
+      try {
+        const response = await api("/api/v1/" + bot + "/" + sharedId + "/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: abortCtrl.signal,
+          body: JSON.stringify({
+            query: text,
+            stream: true,
+            inputs: { now_date: nowDate() },
+            files: [],
+            session_id: sessionId || undefined,
+            "openai-compatible": false
+          })
+        });
+        if (!response.ok || !response.body) {
+          failed = "发送失败";
+          bubble.textContent = failed;
+          return;
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          buf += decoder.decode(chunk.value, { stream: true });
+          const parts = buf.split("\n\n");
+          buf = parts.pop();
+          for (const part of parts) {
+            const line = part.split("\n").filter((item) => item.startsWith("data:")).pop();
+            if (!line) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === "[DONE]") continue;
+            let event;
+            try { event = JSON.parse(payload); } catch (e) { continue; }
+            if (typeof event.code === "number" && event.code !== 0) {
+              failed = event.message || "发送失败";
+              bubble.textContent = failed;
+              return;
+            }
+            if (event.session_id) sessionId = event.session_id;
+            if (event.event === "message" && event.data) {
+              const data = event.data;
+              if (data.start_to_think) raw += "<think>" + (data.content || "");
+              else if (data.end_to_think) raw += (data.content || "") + "</think>";
+              else raw += data.content || "";
+              const shown = visibleAnswer(raw);
+              if (shown) fillBubble(bubble, shown);
+              scrollDown();
+            }
+          }
+        }
+        const shown = visibleAnswer(raw) || "没有返回内容";
+        fillBubble(bubble, shown);
+        messages.push({ role: "assistant", text: shown });
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        bubble.textContent = "网络中断";
+        messages.push({ role: "assistant", text: "网络中断" });
+      } finally {
+        if (failed) messages.push({ role: "assistant", text: failed });
+        writeStore();
+        setBusy(false);
+        input.focus();
+        scrollDown();
+      }
+    }
+    input.addEventListener("input", () => {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 160) + "px";
+      sendBtn.disabled = sending || !input.value.trim();
+    });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        document.getElementById("form").requestSubmit();
+      }
+    });
+    document.getElementById("clear").addEventListener("click", clearChat);
+    document.getElementById("form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text || sending) return;
+      input.value = "";
+      input.style.height = "auto";
+      sendMessage(text);
+    });
+    if (window.visualViewport) {
+      const lift = () => {
+        const keyboard = Math.max(0, window.innerHeight - window.visualViewport.height - window.visualViewport.offsetTop);
+        document.querySelector(".dock").style.transform = keyboard ? "translateY(-" + keyboard + "px)" : "";
+      };
+      window.visualViewport.addEventListener("resize", lift);
+      window.visualViewport.addEventListener("scroll", lift);
+    }
+    loadInputs();
+  </script>
+</body>
+</html>
